@@ -21,12 +21,64 @@ const GOAL_POS = (W - GOAL_SIZE) / 2;
 const MIME = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript',
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
+  '.ico': 'image/x-icon', '.apk': 'application/vnd.android.package-archive',
 };
 
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 
+// ─── APK Download ──────────────────────────────────────────────────
+const APK_PATH = process.env.APK_PATH || path.join(PUBLIC_DIR, 'downloads', 'air-hockey-v1.0.0.apk');
+const APK_VERSION = process.env.APK_VERSION || '1.0.0';
+const DASHBOARD_URL = process.env.DASHBOARD_URL || 'https://hockey-air-dashboard.onrender.com';
+const startedAt = Date.now();
+
+// Every /download hit counts as an apk_downloads event. Fire-and-forget:
+// a slow or sleeping dashboard must never hold up the actual download.
+function trackDownload() {
+  fetch(DASHBOARD_URL + '/api/track/apk-download', {
+    method: 'POST',
+    body: JSON.stringify({ version: APK_VERSION }),
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(2000),
+  }).catch(() => {});
+}
+
+function serveApk(req, res) {
+  fs.stat(APK_PATH, (err, st) => {
+    if (err || !st.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('APK not available');
+      return;
+    }
+    if (req.method === 'GET') trackDownload();
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Disposition': `attachment; filename="air-hockey-${APK_VERSION}.apk"`,
+      'Content-Length': st.size,
+      'Cache-Control': 'no-store',
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    fs.createReadStream(APK_PATH).pipe(res);
+  });
+}
+
 const server = http.createServer((req, res) => {
+  // Matched before the extensionless rewrite below, which would turn
+  // /download into /download.html.
+  if (req.url === '/download' && (req.method === 'GET' || req.method === 'HEAD')) {
+    serveApk(req, res);
+    return;
+  }
+  if (req.url === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true,
+      rooms: rooms.size,
+      clients: wss.clients.size,
+      uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+    }));
+    return;
+  }
   let urlPath = req.url === '/' ? 'index.html' : req.url;
   // Handle clean URLs (no extension) — try .html
   if (!path.extname(urlPath) && urlPath !== '/sw.js') {
@@ -72,6 +124,25 @@ const wss = new WebSocket.Server({
     }
   },
 });
+
+// ─── Connection Hygiene ────────────────────────────────────────────
+// A phone that locks its screen or drops off mobile data often never fires
+// 'close', which would leak its room forever. Ping everyone on a fixed
+// cadence and terminate whoever stayed silent since the last sweep.
+const HEARTBEAT_MS = 30000;
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, HEARTBEAT_MS);
+heartbeat.unref();
+
+// Hard ceiling on in-memory rooms. Each active room is a 60Hz interval, so
+// this caps worst-case CPU and memory well below what a small instance
+// survives; overflowing clients get a visible "Server busy" message.
+const MAX_ROOMS = 250;
 
 // ─── Room Management ───────────────────────────────────────────────
 const rooms = new Map();
@@ -337,13 +408,34 @@ wss.on('connection', (ws) => {
   let currentRoom = null;
   let playerIdx = -1;
 
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+
+  // A legitimate client sends at most ~120 input messages/s (60Hz input at
+  // 2 msg shapes); anything beyond that is a runaway or hostile client.
+  let msgCount = 0;
+  let msgWindow = Date.now();
+  function overRate() {
+    const now = Date.now();
+    if (now - msgWindow >= 1000) { msgWindow = now; msgCount = 0; }
+    return ++msgCount > 240;
+  }
+
   ws.on('message', (raw) => {
+    if (overRate()) {
+      ws.terminate();
+      return;
+    }
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
 
     switch (msg.type) {
       case 'create_room': {
         if (currentRoom) return;
+        if (rooms.size >= MAX_ROOMS) {
+          ws.send(JSON.stringify({ type: 'room_error', message: 'Server busy — try again in a minute' }));
+          return;
+        }
         const code = generateCode();
         const winning = Math.max(1, Math.min(99, msg.winning || 7));
         const room = new Room(code, winning);
@@ -392,6 +484,20 @@ wss.on('connection', (ws) => {
     }
   });
 });
+
+// ─── Graceful Shutdown ─────────────────────────────────────────────
+// Render sends SIGTERM on deploys and sleeps. Stop the room intervals,
+// close every socket cleanly, and leave the event loop.
+function shutdown() {
+  console.log('Shutting down: stopping rooms and closing connections...');
+  clearInterval(heartbeat);
+  for (const room of rooms.values()) room.stop();
+  for (const ws of wss.clients) ws.close(1001, 'server shutting down');
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 // ─── Start Server ──────────────────────────────────────────────────
 server.listen(PORT, () => {
