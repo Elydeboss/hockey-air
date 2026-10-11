@@ -37,8 +37,10 @@
           location.hostname === "localhost" || location.hostname === "127.0.0.1"
             ? "localhost:3000"
             : "hockey-air.onrender.com",
+        TRACK_SERVER: "https://hockey-air-dashboard.onrender.com",
       };
     </script>
+    <script src="/analytics.js"></script>
   </head>
   <body
     class="bg-black overflow-hidden flex items-center justify-center h-screen font-mono"
@@ -401,7 +403,12 @@
         }
         connecting = true;
         const host = window.env.WS_SERVER || "localhost:3000";
-        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        // Remote hosts always need TLS — the page itself may be running
+        // locally (the Android app loads it from a string).
+        const local =
+          host.startsWith("localhost") || host.startsWith("127.0.0.1");
+        const proto = local ? "ws:" : "wss:";
+        const wsStart = performance.now();
         ws = new WebSocket(`${proto}//${host}`);
         const timeout = setTimeout(() => {
           if (ws && ws.readyState !== WebSocket.OPEN) {
@@ -416,6 +423,8 @@
         ws.onopen = () => {
           clearTimeout(timeout);
           connecting = false;
+          if (window.ahAnalytics)
+            window.ahAnalytics.wsLatency(Math.round(performance.now() - wsStart));
           document.getElementById("room-status").textContent = "";
           if (onOpen) onOpen();
         };
@@ -528,6 +537,7 @@
 
       function onlineStartGame() {
         mode = "online";
+        if (window.ahAnalytics) window.ahAnalytics.trackGameStart("online", {});
         initCanvas();
         document.getElementById("overlay").classList.add("hidden");
         document.getElementById("pause-overlay").classList.add("hidden");
@@ -592,6 +602,13 @@
       function startGame() {
         difficulty = selectedDiff;
         WINNING = selectedWinning;
+        if (window.ahAnalytics)
+          window.ahAnalytics.trackGameStart("local", {
+            mode,
+            difficulty,
+            winningScore: WINNING,
+            layout,
+          });
         initCanvas();
         document.getElementById("overlay").classList.add("hidden");
         document.getElementById("pause-overlay").classList.add("hidden");
@@ -1173,6 +1190,13 @@
 
       function endGame(winner) {
         gameActive = false;
+        if (window.ahAnalytics)
+          window.ahAnalytics.trackGameEnd(winner, {
+            mode,
+            difficulty,
+            p1Score: score[0],
+            p2Score: score[1],
+          });
         sndWin();
         // Confetti
         let cols = ["#0f0", "#f00", "#ff0", "#00f", "#fff", "#f0f", "#0ff"];
