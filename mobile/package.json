@@ -5,9 +5,12 @@
   "main": "node_modules/expo/AppEntry.js",
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "web": "expo start --web"
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "build:game": "node scripts/build-game.js",
+    "prestart": "node scripts/build-game.js",
+    "preandroid": "node scripts/build-game.js"
   },
   "dependencies": {
     "expo": "~52.0.0",

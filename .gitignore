@@ -11,3 +11,10 @@ node_modules
 *.pfx
 service-account*.json
 credentials*.json
+# Release keystores
+*.keystore
+*.jks
+keystore.properties
+
+# Expo local state
+mobile/.expo/

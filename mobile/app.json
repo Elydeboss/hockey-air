@@ -31,7 +31,8 @@
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#000"
       },
-      "package": "com.airhockey.app"
+      "package": "com.airhockey.app",
+      "versionCode": 1
     }
   }
 }
