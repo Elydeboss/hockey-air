@@ -56,3 +56,61 @@ Built as a Progressive Web App (PWA) with:
 Simply open `air_hockey.html` in your browser to play single-player or local multiplayer, or use the full version with online support at `web/public/game.html`.
 
 For the online multiplayer experience, run the Node.js server from `server/server.js`.
+
+## Android App (APK)
+
+The mobile app bundles the full game, so **VS Computer and 2-player work completely offline**. Only Online mode needs a connection.
+
+```bash
+cd mobile
+npm install
+npm run build:game        # bundle web/public/game.html into the app
+npx expo prebuild -p android
+cd android && ./gradlew assembleRelease
+# → android/app/build/outputs/apk/apk/release/app-release.apk
+```
+
+Release builds are signed with a keystore that lives **outside** the repo, referenced by the gitignored `android/keystore.properties`:
+
+```properties
+storeFile=/absolute/path/to/air-hockey-release.keystore
+storePassword=...
+keyAlias=airhockey
+keyPassword=...
+```
+
+> **Back up the keystore and its passwords somewhere safe.** Losing them means the app can never be updated — Android refuses updates signed with a different key.
+
+To ship a new build: bump `versionCode` in `mobile/app.json`, rebuild, and copy the APK over `web/public/downloads/`. The website's "Android App" button serves it from `/download`, which also records each download in the analytics database.
+
+## Analytics Dashboard
+
+A SvelteKit app (`dashboard/`) tracks page views, games played (per mode + difficulty), PWA installs, APK downloads, online matches, client errors, FPS, load time, and WebSocket latency.
+
+**Run locally:**
+
+```bash
+cd dashboard
+npm install
+npm run build
+MONGODB_URI=mongodb://localhost:27017/air-hockey ADMIN_KEY=your-key npm start
+# → open http://localhost:3000/admin, enter your ADMIN_KEY
+```
+
+**Deploy (Render):** create a Web Service with root directory `dashboard`, build `npm ci && npm run build`, start `npm start`, and set:
+
+| Env var | Purpose |
+|---|---|
+| `MONGODB_URI` | MongoDB Atlas connection string (free M0 tier is enough) |
+| `ADMIN_KEY` | Dashboard password — use a long random value, never the dev default |
+| `ORIGIN` | The dashboard's own URL, e.g. `https://hockey-air-dashboard.onrender.com` |
+
+The game site and the Android app already point at `https://hockey-air-dashboard.onrender.com`; if you deploy under a different URL, update `TRACK_SERVER` in `web/public/index.html`, `web/public/game.html`, and the APK's build script.
+
+## Scaling Notes
+
+- **Game server**: rooms live in memory and each active room runs a 60Hz tick — a single small instance comfortably handles thousands of concurrent players. A hard cap (`MAX_ROOMS = 250`) returns "Server busy" before the box runs out, dead connections are reaped by a 30s heartbeat, and deploys shut down gracefully. Scaling past one instance needs sticky sessions (rooms can't move between processes).
+- **Analytics**: telemetry is fire-and-forget (sendBeacon, no-cors), rate-limited per IP, and MongoDB collections carry TTL indexes (30–180 days) so they stay bounded.
+- **Render free tier** sleeps after ~15 idle minutes — the first online match after a sleep takes ~50s to cold-start, and in-memory rooms vanish on redeploy.
+- **Load test**: `node scripts/loadtest/ws-load.js --url ws://localhost:3000 --rooms 100 --duration 60`
+- **Health check**: `GET /healthz` on the game server returns live room/client counts and uptime.
