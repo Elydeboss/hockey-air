@@ -18,8 +18,10 @@ window.env = {
   WS_SERVER: location.hostname === "localhost" || location.hostname === "127.0.0.1"
     ? "localhost:3000"
     : "hockey-air.onrender.com",
+  TRACK_SERVER: "https://hockey-air-dashboard.onrender.com",
 };
 </script>
+<script src="/analytics.js"></script>
 </head>
 <body class="bg-black overflow-hidden flex items-center justify-center h-screen font-mono">
 <div id="overlay" class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-white min-w-[300px] z-10">
@@ -30,6 +32,7 @@ window.env = {
     <button class="flex items-center justify-between w-full bg-transparent border border-white/25 text-white px-5 py-3 text-sm font-mono cursor-pointer rounded mb-2.5 hover:bg-white/10 hover:border-white/50 transition-colors duration-150" onclick="goMode('2p')">VS Player 2 <span class="text-white/35 text-xs">2 Players</span></button>
     <button class="flex items-center justify-between w-full bg-transparent border border-white/25 text-white px-5 py-3 text-sm font-mono cursor-pointer rounded mb-2.5 hover:bg-white/10 hover:border-white/50 transition-colors duration-150" onclick="startOnline()">Online <span class="text-white/35 text-xs">Multiplayer</span></button>
     <button class="flex items-center justify-between w-full bg-transparent border border-white/25 text-white px-5 py-3 text-sm font-mono cursor-pointer rounded mb-2.5 hover:bg-white/10 hover:border-white/50 transition-colors duration-150 hidden border-yellow-300 text-yellow-300" id="install-btn" onclick="installApp()">⬇ Install App <span class="text-white/35 text-xs">Add to Home Screen</span></button>
+    <a href="/download" class="flex items-center justify-between w-full bg-transparent border border-white/25 text-white px-5 py-3 text-sm font-mono cursor-pointer rounded mb-2.5 hover:bg-white/10 hover:border-white/50 transition-colors duration-150" style="text-decoration:none">🤖 Android App <span class="text-white/35 text-xs">Download APK</span></a>
   </div>
   <div id="screen-mode" class="hidden">
     <h1 class="text-base mb-1">SELECT DIFFICULTY</h1>

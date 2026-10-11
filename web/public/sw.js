@@ -1,9 +1,10 @@
-const CACHE = "air-hockey-v2-offline";
+const CACHE = "air-hockey-v3-offline";
 
 const PRECACHE = [
   "/",
   "/index.html",
   "/game.html",
+  "/analytics.js",
   "/styles.css",
   "/manifest.json",
   "/icons/icon-192x192.png",
