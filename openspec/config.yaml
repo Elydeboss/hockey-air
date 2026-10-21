@@ -1,0 +1,24 @@
+schema: spec-driven
+
+context: |
+  Air hockey PWA ("hockey-air"): zero-build Node http+ws game server (web/server.js)
+  serving static web/public/, a SvelteKit+MongoDB analytics dashboard (dashboard/),
+  and an Expo Android shell (mobile/) that bundles the game HTML for offline play.
+  Production host is Render (hockey-air.onrender.com); secrets arrive only via env vars.
+  The game server must stay build-step-free (plain Node, CommonJS, no new npm deps on
+  the server). Scale target is ~2k concurrent players on a single beefy node with a
+  documented (not implemented) Redis-ready path.
+  Carve-out: puck serve-rule fixes in air_hockey.html, web/public/game.html, and
+  server/server.js intentionally remain uncommitted; any commit touching
+  web/public/game.html must stage selectively (HEAD-copy dance) so those fixes stay
+  out of the commit.
+
+rules:
+  proposal:
+    - Always state what is out of scope
+  tasks:
+    - Each task must be verifiable on its own
+operations:
+  archive:
+    guidance:
+      - Summarize the archive outcome before finishing
