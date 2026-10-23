@@ -17,11 +17,44 @@ buildscript {
     dependencies {
         classpath('com.android.tools.build:gradle')
         classpath('com.facebook.react:react-native-gradle-plugin')
-        classpath('org.jetbrains.kotlin:kotlin-gradle-plugin')
+        // Pinned: the versionless form resolves to RN's 1.9.24, but
+        // expo-modules-core's Compose Compiler 1.5.15 requires 1.9.25.
+        classpath('org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.25')
     }
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Subproject scripts (e.g. expo-modules-core's Kotlin version resolution)
+// read these from rootProject.ext, which does NOT see the buildscript block
+// above — RN's own default (Kotlin 1.9.24) leaks in otherwise and breaks
+// expo-modules-core's Compose Compiler, which requires 1.9.25.
+ext {
+    buildToolsVersion = findProperty('android.buildToolsVersion') ?: '35.0.0'
+    minSdkVersion = Integer.parseInt(findProperty('android.minSdkVersion') ?: '24')
+    compileSdkVersion = Integer.parseInt(findProperty('android.compileSdkVersion') ?: '35')
+    targetSdkVersion = Integer.parseInt(findProperty('android.targetSdkVersion') ?: '34')
+    kotlinVersion = findProperty('android.kotlinVersion') ?: '1.9.25'
+}
+
+// Expo modules that npm hoists to the root node_modules (expo-constants,
+// expo-file-system via expo-asset) skip their own android{} configuration
+// when the root "provides default config", but nothing injects it into
+// them — unlike expo's own nested copies, which self-configure. Register an
+// afterEvaluate listener per project BEFORE AGP registers its own (it runs
+// first), so missing android config is filled in before validation.
+gradle.beforeProject { proj ->
+    if (proj.name in ['expo-constants', 'expo-file-system']) {
+        proj.afterEvaluate {
+            def androidExt = proj.extensions.findByName('android')
+            if (androidExt != null && androidExt.compileSdkVersion == null) {
+                androidExt.compileSdkVersion = rootProject.ext.compileSdkVersion
+                androidExt.defaultConfig.minSdkVersion = rootProject.ext.minSdkVersion
+                androidExt.defaultConfig.targetSdkVersion = rootProject.ext.targetSdkVersion
+            }
+        }
+    }
+}
 
 allprojects {
     repositories {

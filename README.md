@@ -61,13 +61,34 @@ For the online multiplayer experience, run the Node.js server from `server/serve
 
 The mobile app bundles the full game, so **VS Computer and 2-player work completely offline**. Only Online mode needs a connection.
 
+**Preview on your phone with Expo Go** (no APK needed): install Expo Go, then
+
+```bash
+cd mobile
+npm install
+npm start        # scan the QR code with Expo Go
+```
+
+**Build the APK in the cloud with EAS** (no local Android SDK required):
+
+```bash
+npm i -g eas-cli
+eas login
+cd mobile
+eas build -p android --profile apk    # → downloadable APK link when done
+```
+
+> EAS manages its own keystore by default. To keep EAS builds installable over the locally-built APK (same signature), run `eas credentials` once and upload the local keystore instead.
+
+**Build locally** (Android SDK + JDK 17 required):
+
 ```bash
 cd mobile
 npm install
 npm run build:game        # bundle web/public/game.html into the app
 npx expo prebuild -p android
 cd android && ./gradlew assembleRelease
-# → android/app/build/outputs/apk/apk/release/app-release.apk
+# → android/app/build/outputs/apk/release/app-release.apk
 ```
 
 Release builds are signed with a keystore that lives **outside** the repo, referenced by the gitignored `android/keystore.properties`:
