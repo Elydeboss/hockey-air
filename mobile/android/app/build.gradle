@@ -106,7 +106,7 @@ android {
         // back to the debug key so other machines can still build.
         release {
             def ksProps = new Properties()
-            def ksPropsFile = file('keystore.properties')
+            def ksPropsFile = rootProject.file('keystore.properties')
             if (ksPropsFile.exists()) {
                 ksProps.load(new FileInputStream(ksPropsFile))
                 storeFile file(ksProps['storeFile'])
