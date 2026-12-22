@@ -7,7 +7,7 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 // ─── Game Constants ────────────────────────────────────────────────
 const WALL = 6, PUCK_R = 11, MALLET_R = 28;
-const FRICTION = 0.994, MAX_SPEED = 22, INIT_SPEED = 7;
+const FRICTION = 0.994, MAX_SPEED = 22;
 const WALL_BOUNCE = 0.88, MALLET_SMOOTH = 0.38;
 const MALLET_IMPULSE_SPEED = 2, MALLET_IMPULSE_BASE = 2.5;
 const LAYOUT = 'horizontal';
@@ -70,6 +70,10 @@ class Room {
       goalColor: '#fff',
       winner: -1,
       gameActive: true,
+      puckResting: true,
+      serveTo: -1,
+      serveArm: 10,
+      serveLastDist: [0, 0],
     };
   }
 
@@ -148,6 +152,14 @@ class Room {
     }
 
     // ── Update puck ──
+    // A resting puck has no velocity and no physics run against it, so it
+    // cannot drift or get kicked loose by the low-speed nudge. It only ever
+    // moves via a real strike.
+    if (s.puckResting && !this._tryServe()) {
+      this._broadcastState();
+      return;
+    }
+
     const p = s.puck;
     let spd = Math.hypot(p.vx, p.vy);
     if (spd > PUCK_R * 1.5) {
@@ -224,13 +236,57 @@ class Room {
     this._broadcastState();
   }
 
+  // Where the puck is placed when play restarts, and who may hit it first.
+  //   who < 0  → opening face-off: centre spot, either player may serve
+  //   who 0|1 → the player who conceded: centre of their own half, and only
+  //              they are allowed to hit it first
+  // The server is landscape (goals left/right), so player 1 owns the left half
+  // and player 0 the right.
+  _serveSpot(who) {
+    if (who < 0) return { x: W / 2, y: H / 2 };
+    return { x: who === 1 ? W * 0.25 : W * 0.75, y: H / 2 };
+  }
+
   _resetPuck(who) {
     const p = this.state.puck;
-    p.x = W / 2; p.y = H / 2;
-    const dir = who === 0 ? 1 : -1;
-    const a = (Math.random() - 0.5) * Math.PI * 0.5;
-    p.vx = dir * Math.cos(a) * INIT_SPEED;
-    p.vy = Math.sin(a) * INIT_SPEED;
+    const spot = this._serveSpot(who);
+    p.x = spot.x;
+    p.y = spot.y;
+    p.vx = 0;
+    p.vy = 0;
+    const s = this.state;
+    s.puckResting = true;
+    s.serveTo = who;
+    s.serveArm = 10;
+    s.serveLastDist = [0, 0];
+  }
+
+  // Releases a resting puck once an entitled player has actually struck it.
+  // Contact alone is not enough: a mallet parked against the puck, or easing
+  // onto it and stopping, must not start play. The puck only goes live when an
+  // entitled mallet is inside contact range AND closing in, which is what a
+  // real strike looks like from the puck's point of view.
+  _tryServe() {
+    const s = this.state;
+    for (let i = 0; i < 2; i++) {
+      if (s.serveTo >= 0 && i !== s.serveTo) continue;
+      const m = s.mallets[i];
+      const d = this._dist(s.puck, m);
+      // Sampled every frame, including while disarmed, so the comparison on the
+      // first armed frame is against real motion rather than a stale 0.
+      const closing = d < s.serveLastDist[i];
+      s.serveLastDist[i] = d;
+      if (s.serveArm > 0) {
+        s.serveArm--;
+        continue;
+      }
+      if (d < PUCK_R + MALLET_R && closing) {
+        s.puckResting = false;
+        s.serveTo = -1;
+        return true;
+      }
+    }
+    return false;
   }
 
   _gameOver(winner) {
@@ -258,6 +314,8 @@ class Room {
       goalTimer: s.goalTimer,
       goalColor: s.goalColor,
       winner: s.winner,
+      puckResting: s.puckResting,
+      serveTo: s.serveTo,
     };
     this._broadcast(msg);
   }
@@ -347,6 +405,11 @@ wss.on('connection', (ws) => {
 });
 
 // ─── Start Server ──────────────────────────────────────────────────
-server.listen(PORT, () => {
-  console.log(`Air Hockey WebSocket server running on port ${PORT}`);
-});
+module.exports = { Room };
+
+// Only listen when run directly, so tests can import Room without binding a port.
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`Air Hockey WebSocket server running on port ${PORT}`);
+  });
+}

@@ -227,7 +227,6 @@
         WALL = 6;
       const FRICTION = 0.994,
         MAX_SPEED = 22,
-        INIT_SPEED = 7,
         KB_SPEED = 7;
       const WALL_BOUNCE = 0.88,
         MALLET_SMOOTH = 0.38,
@@ -273,6 +272,13 @@
       let goalTimer = 0;
       let goalColor = "#fff";
       let pendingReset = -1;
+
+      // Serve state — the puck never launches itself, it waits on the table
+      // until a player entitled to the serve actually moves it.
+      let puckResting = false; // puck is motionless, waiting to be served
+      let serveTo = -1; // -1 = either player may serve, 0/1 = that player only
+      let serveArm = 0; // frames before contact counts (guards spawn overlap)
+      let serveLastDist = [0, 0]; // last mallet->puck distance, per player
 
       // Online
       let ws = null;
@@ -563,6 +569,9 @@
         mallets[1].y = msg.mallets[1].y;
         score[0] = msg.score[0];
         score[1] = msg.score[1];
+        // Serve state is server-authoritative
+        puckResting = !!msg.puckResting;
+        serveTo = typeof msg.serveTo === "number" ? msg.serveTo : -1;
         // Sync goal timer from server
         if (msg.goalTimer > 0 && goalTimer === 0) {
           goalTimer = msg.goalTimer;
@@ -628,7 +637,7 @@
         Object.keys(keys).forEach((k) => delete keys[k]);
         touches = {};
         placeMallets();
-        resetPuck(0);
+        resetPuck(-1);
       }
 
       function resumeGame() {
@@ -654,7 +663,7 @@
         Object.keys(keys).forEach((k) => delete keys[k]);
         touches = {};
         placeMallets();
-        resetPuck(0);
+        resetPuck(-1);
       }
 
       function mainMenu() {
@@ -684,7 +693,7 @@
         Object.keys(keys).forEach((k) => delete keys[k]);
         touches = {};
         placeMallets();
-        resetPuck(0);
+        resetPuck(-1);
       }
 
       function togglePause() {
@@ -695,15 +704,56 @@
           .classList.toggle("hidden", !paused);
       }
 
+      // Where the puck is placed when play restarts, and who may hit it first.
+      //   who < 0  → opening face-off: centre spot, either player may serve
+      //   who 0|1 → the player who conceded: centre of their own half, and
+      //              only they are allowed to hit it first
+      // This build is portrait-only, so goals run along the y axis: player 1
+      // owns the top half, player 0 owns the bottom half.
+      function serveSpot(who) {
+        if (who < 0) return { x: W / 2, y: H / 2 };
+        return { x: W / 2, y: who === 1 ? H * 0.25 : H * 0.75 };
+      }
+
       function resetPuck(who) {
-        puck.x = W / 2;
-        puck.y = H / 2;
-        let dir = who === 0 ? -1 : 1,
-          a = (Math.random() - 0.5) * Math.PI * 0.5;
-        puck.vx = Math.sin(a) * INIT_SPEED;
-        puck.vy = dir * INIT_SPEED;
+        let spot = serveSpot(who);
+        puck.x = spot.x;
+        puck.y = spot.y;
+        puck.vx = 0;
+        puck.vy = 0;
+        puckResting = true;
+        serveTo = who;
+        serveArm = 10;
+        serveLastDist = [0, 0];
         trail = [];
         lastHitter = -1;
+      }
+
+      // Releases a resting puck once an entitled player has actually struck it.
+      // Contact alone is not enough: a mallet parked against the puck, or
+      // easing onto it and stopping, must not start play. The puck only goes
+      // live when an entitled mallet is inside contact range AND closing in,
+      // which is what a real strike looks like from the puck's point of view.
+      function tryServe() {
+        for (let i = 0; i < 2; i++) {
+          if (serveTo >= 0 && i !== serveTo) continue;
+          let m = mallets[i];
+          let d = dist(puck, m);
+          // Sampled every frame, including while disarmed, so the comparison on
+          // the first armed frame is against real motion rather than a stale 0.
+          let closing = d < serveLastDist[i];
+          serveLastDist[i] = d;
+          if (serveArm > 0) {
+            serveArm--;
+            continue;
+          }
+          if (d < puck.r + m.r && closing) {
+            puckResting = false;
+            serveTo = -1;
+            return true;
+          }
+        }
+        return false;
       }
 
       function spawnSparks(x, y, color, count) {
@@ -903,6 +953,18 @@
 
           // ── Corner awareness ──
           const CORNER_ZONE = 50;
+          // Puck is waiting to be served. Every branch above decides where to
+          // stand from the puck's velocity and half, and a resting puck has
+          // neither, so the AI would hold its support spot and never touch it.
+          // Go and play the ball — but only if the serve is ours to take.
+          const servingNow = puckResting && (serveTo < 0 || serveTo === 1);
+          if (servingNow) {
+            // Aim at the ball itself. The shot/clear logic below engages inside
+            // m.r + puck.r and drives the mallet through it, so it arrives with
+            // real speed — a stationary mallet cannot serve the puck.
+            rawTx = puck.x;
+            rawTy = puck.y;
+          }
           const puckInCorner =
             (puck.x - WALL < CORNER_ZONE && puck.y - WALL < CORNER_ZONE) ||
             (W - WALL - puck.x < CORNER_ZONE && puck.y - WALL < CORNER_ZONE);
@@ -911,9 +973,12 @@
             rawTy = clamp(puck.y, WALL + m.r, H / 2 - m.r);
           }
 
-          // Add inaccuracy based on difficulty
-          rawTx += (Math.random() - 0.5) * d.inaccuracy * W * 0.2;
-          rawTy += (Math.random() - 0.5) * d.inaccuracy * H * 0.2;
+          // Add inaccuracy based on difficulty (skipped while serving — the AI must
+          // actually reach the ball or play never restarts)
+          if (!servingNow) {
+            rawTx += (Math.random() - 0.5) * d.inaccuracy * W * 0.2;
+            rawTy += (Math.random() - 0.5) * d.inaccuracy * H * 0.2;
+          }
           rawTx = clamp(rawTx, WALL + m.r, W - WALL - m.r);
           rawTy = clamp(rawTy, WALL + m.r, H / 2 - m.r);
 
@@ -994,6 +1059,11 @@
       }
 
       function updatePuck() {
+        // A resting puck has no velocity and no physics run against it, so it
+        // cannot drift, jitter loose from the low-speed nudge, or escape a
+        // corner. It only ever moves via a real strike.
+        if (puckResting && !tryServe()) return;
+
         trail.push({
           x: puck.x,
           y: puck.y,
